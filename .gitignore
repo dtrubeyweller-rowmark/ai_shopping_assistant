@@ -39,3 +39,9 @@ yarn-error.log*
 # typescript
 *.tsbuildinfo
 next-env.d.ts
+
+# claude code local settings (contains machine-specific paths)
+.claude/settings.local.json
+
+# generated mockup screenshots
+/mockups
