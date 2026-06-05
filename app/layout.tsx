@@ -13,7 +13,7 @@ const geistMono = Geist_Mono({
 });
 
 export const metadata: Metadata = {
-  title: "Shopping Assistant",
+  title: "PLUS Shopping Assistant",
   description: "Find engraveable sheet, personalization blanks, and engraving equipment — powered by Algolia Agent Studio",
 };
 

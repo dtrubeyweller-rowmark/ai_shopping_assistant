@@ -6,9 +6,12 @@ import { useEffect, useRef, useState } from 'react';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 
-// ── Brand tokens ──────────────────────────────────────────────────────────────
-// Royal blue  : #3A6CB5
-// Dark navy   : #1B3060
+// ── Brand tokens (from Figma) ─────────────────────────────────────────────────
+// Deep navy   : #042D4F  (header, input bar, history panel)
+// AI blue     : #0573AF  (AI bubbles, buttons, icon bg)
+// Chat bg     : #F8F8F8
+// Body text   : #353535
+// Placeholder : #757575
 
 // ── Types ─────────────────────────────────────────────────────────────────────
 
@@ -23,10 +26,14 @@ interface SavedChat {
   ratings: Record<string, Rating>;
 }
 
+type MessageSegment =
+  | { type: 'text'; content: string }
+  | { type: 'table'; content: string; trailing?: string };
+
 // ── localStorage helpers ──────────────────────────────────────────────────────
 
 const STORAGE_KEY = 'shopping_assistant_history';
-const MAX_SAVED = 50; // keep the most recent 50 chats
+const MAX_SAVED = 50;
 
 function loadHistory(): SavedChat[] {
   if (typeof window === 'undefined') return [];
@@ -53,39 +60,93 @@ function formatRelativeTime(ts: number): string {
   return `${d}d ago`;
 }
 
+// ── Markdown segment parser ───────────────────────────────────────────────────
+
+function parseMessageSegments(text: string): MessageSegment[] {
+  const lines = text.split('\n');
+  const segments: MessageSegment[] = [];
+  let textLines: string[] = [];
+  let tableLines: string[] = [];
+  let inTable = false;
+
+  const isPipeLine = (l: string) => l.trim().startsWith('|') && l.trim().endsWith('|') && l.includes('|', 1);
+  const isSeparator = (l: string) => /^\|[\s\-:|]+\|/.test(l.trim());
+
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i];
+    if (!inTable && isPipeLine(line) && isSeparator(lines[i + 1] ?? '')) {
+      const t = textLines.join('\n').trim();
+      if (t) segments.push({ type: 'text', content: t });
+      textLines = [];
+      inTable = true;
+      tableLines = [line];
+    } else if (inTable && isPipeLine(line)) {
+      tableLines.push(line);
+    } else if (inTable && !isPipeLine(line)) {
+      const tableContent = tableLines.join('\n').trim();
+      const trailing: string[] = [];
+      let j = i;
+      while (j < lines.length && !isPipeLine(lines[j])) {
+        if (lines[j].trim()) trailing.push(lines[j]);
+        j++;
+      }
+      segments.push({ type: 'table', content: tableContent, trailing: trailing.join('\n').trim() || undefined });
+      tableLines = [];
+      inTable = false;
+      i = j - 1;
+    } else {
+      textLines.push(line);
+    }
+  }
+  if (inTable && tableLines.length) segments.push({ type: 'table', content: tableLines.join('\n').trim() });
+  const remaining = textLines.join('\n').trim();
+  if (remaining) segments.push({ type: 'text', content: remaining });
+  return segments;
+}
+
 // ── Icons ─────────────────────────────────────────────────────────────────────
 
-const ShoppingBagIcon = ({ className }: { className?: string }) => (
+const BackArrowIcon = ({ className }: { className?: string }) => (
   <svg xmlns="http://www.w3.org/2000/svg" className={className} viewBox="0 0 24 24"
-    fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round">
-    <path d="M6 2 3 6v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V6l-3-4z" />
-    <line x1="3" y1="6" x2="21" y2="6" />
-    <path d="M16 10a4 4 0 0 1-8 0" />
+    fill="none" stroke="currentColor" strokeWidth={2.5} strokeLinecap="round" strokeLinejoin="round">
+    <polyline points="15 18 9 12 15 6" />
+  </svg>
+);
+
+// PLUS logo: chat bubble with a "+" — matches the provided brand icon
+const PlusChatIcon = ({ className }: { className?: string }) => (
+  <svg xmlns="http://www.w3.org/2000/svg" className={className} viewBox="0 0 24 24"
+    fill="none" stroke="currentColor" strokeWidth={1.75} strokeLinecap="round" strokeLinejoin="round">
+    {/* Circular speech bubble with bottom-left tail — matches PLUS brand logo */}
+    <path d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5z" />
+    {/* Plus sign */}
+    <line x1="12" y1="8" x2="12" y2="15" strokeWidth={2.25} />
+    <line x1="8.5" y1="11.5" x2="15.5" y2="11.5" strokeWidth={2.25} />
   </svg>
 );
 
 const SendIcon = ({ className }: { className?: string }) => (
   <svg xmlns="http://www.w3.org/2000/svg" className={className} viewBox="0 0 24 24"
     fill="none" stroke="currentColor" strokeWidth={2.5} strokeLinecap="round" strokeLinejoin="round">
-    <line x1="22" y1="2" x2="11" y2="13" />
-    <polygon points="22 2 15 22 11 13 2 9 22 2" />
+    <path d="M5 12h14" />
+    <path d="M12 5l7 7-7 7" />
   </svg>
 );
 
 const NewChatIcon = ({ className }: { className?: string }) => (
   <svg xmlns="http://www.w3.org/2000/svg" className={className} viewBox="0 0 24 24"
     fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round">
-    <path d="M12 20h9" />
-    <path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z" />
+    {/* Square outline with pencil overlapping — compose/new message icon */}
+    <path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7" />
+    <path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z" />
   </svg>
 );
 
-const HistoryIcon = ({ className }: { className?: string }) => (
-  <svg xmlns="http://www.w3.org/2000/svg" className={className} viewBox="0 0 24 24"
-    fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round">
-    <polyline points="1 4 1 10 7 10" />
-    <path d="M3.51 15a9 9 0 1 0 .49-4.95" />
-    <polyline points="12 7 12 12 15 15" />
+const DotsIcon = ({ className }: { className?: string }) => (
+  <svg xmlns="http://www.w3.org/2000/svg" className={className} viewBox="0 0 24 24" fill="currentColor">
+    <circle cx="12" cy="5" r="1.5" />
+    <circle cx="12" cy="12" r="1.5" />
+    <circle cx="12" cy="19" r="1.5" />
   </svg>
 );
 
@@ -107,43 +168,53 @@ const CloseIcon = ({ className }: { className?: string }) => (
   </svg>
 );
 
-// ── Markdown renderer ─────────────────────────────────────────────────────────
+// ── Markdown: text in blue AI bubble ─────────────────────────────────────────
 
-function AssistantMarkdown({ text }: { text: string }) {
+function BubbleMarkdown({ text }: { text: string }) {
   return (
     <ReactMarkdown
       remarkPlugins={[remarkGfm]}
       components={{
-        p: ({ children }) => <p className="mb-2 last:mb-0 text-[#1B3060]">{children}</p>,
-        strong: ({ children }) => <strong className="font-semibold text-[#1B3060]">{children}</strong>,
-        em: ({ children }) => <em className="italic text-[#1B3060]">{children}</em>,
+        p: ({ children }) => <p className="mb-2 last:mb-0 text-white">{children}</p>,
+        strong: ({ children }) => <strong className="font-semibold text-white">{children}</strong>,
+        em: ({ children }) => <em className="italic text-white/90">{children}</em>,
         a: ({ href, children }) => (
           <a href={href} target="_blank" rel="noopener noreferrer"
-            className="text-[#3A6CB5] font-semibold underline underline-offset-2 hover:text-[#1B3060] transition-colors">
+            className="text-blue-200 underline underline-offset-2 hover:text-white transition-colors">
             {children}
           </a>
         ),
-        table: ({ children }) => (
-          <div className="overflow-x-auto my-3 rounded-lg border border-[#3A6CB5]/20">
-            <table className="w-full border-collapse text-sm">{children}</table>
-          </div>
-        ),
-        thead: ({ children }) => <thead className="bg-[#3A6CB5] text-white">{children}</thead>,
-        tbody: ({ children }) => <tbody className="divide-y divide-[#3A6CB5]/10">{children}</tbody>,
-        tr: ({ children }) => (
-          <tr className="even:bg-[#3A6CB5]/5 hover:bg-[#3A6CB5]/10 transition-colors">{children}</tr>
-        ),
-        th: ({ children }) => (
-          <th className="px-4 py-2.5 text-left font-semibold text-white whitespace-nowrap">{children}</th>
-        ),
-        td: ({ children }) => <td className="px-4 py-2.5 text-[#1B3060]">{children}</td>,
-        ul: ({ children }) => <ul className="list-disc pl-5 my-2 space-y-1 text-[#1B3060]">{children}</ul>,
-        ol: ({ children }) => <ol className="list-decimal pl-5 my-2 space-y-1 text-[#1B3060]">{children}</ol>,
-        li: ({ children }) => <li className="text-[#1B3060]">{children}</li>,
-        hr: () => <hr className="my-3 border-[#3A6CB5]/20" />,
+        ul: ({ children }) => <ul className="list-disc pl-5 my-1.5 space-y-1 text-white">{children}</ul>,
+        ol: ({ children }) => <ol className="list-decimal pl-5 my-1.5 space-y-1 text-white">{children}</ol>,
+        li: ({ children }) => <li className="text-white">{children}</li>,
         code: ({ children }) => (
-          <code className="bg-[#3A6CB5]/10 text-[#1B3060] rounded px-1 py-0.5 text-xs font-mono">{children}</code>
+          <code className="bg-white/20 text-white rounded px-1 py-0.5 text-xs font-mono">{children}</code>
         ),
+      }}
+    >
+      {text}
+    </ReactMarkdown>
+  );
+}
+
+// ── Markdown: table in white product card ─────────────────────────────────────
+
+function CardTableMarkdown({ text }: { text: string }) {
+  return (
+    <ReactMarkdown
+      remarkPlugins={[remarkGfm]}
+      components={{
+        table: ({ children }) => <table className="w-full border-collapse">{children}</table>,
+        thead: ({ children }) => <thead>{children}</thead>,
+        tbody: ({ children }) => <tbody className="divide-y divide-gray-100">{children}</tbody>,
+        tr: ({ children }) => <tr>{children}</tr>,
+        th: ({ children }) => (
+          <th className="text-left text-xs font-semibold text-gray-400 pb-2 last:text-right">{children}</th>
+        ),
+        td: ({ children }) => (
+          <td className="py-2 text-sm text-[#353535] last:text-right last:font-medium last:tabular-nums">{children}</td>
+        ),
+        p: () => null,
       }}
     >
       {text}
@@ -177,12 +248,12 @@ function ThumbsRating({ messageId, rating, onRate }: {
   onRate: (id: string, r: Rating) => void;
 }) {
   return (
-    <div className="flex items-center gap-1 mt-1.5 ml-0.5">
+    <div className="flex items-center gap-1 mt-2 ml-0.5">
       <button onClick={() => onRate(messageId, 'up')} title="Helpful" aria-label="Mark as helpful"
         className={`flex items-center gap-1 px-2 py-1 rounded-full text-xs font-medium transition-all active:scale-95 ${
           rating === 'up'
-            ? 'bg-green-500/25 text-green-200 border border-green-400/40'
-            : 'text-white/40 hover:text-white/80 hover:bg-white/10 border border-transparent'
+            ? 'bg-green-100 text-green-600 border border-green-300'
+            : 'text-gray-400 hover:text-gray-600 hover:bg-gray-200 border border-transparent'
         }`}>
         <ThumbsUpIcon filled={rating === 'up'} className="w-3.5 h-3.5" />
         {rating === 'up' && <span>Helpful</span>}
@@ -190,13 +261,13 @@ function ThumbsRating({ messageId, rating, onRate }: {
       <button onClick={() => onRate(messageId, 'down')} title="Not helpful" aria-label="Mark as not helpful"
         className={`flex items-center gap-1 px-2 py-1 rounded-full text-xs font-medium transition-all active:scale-95 ${
           rating === 'down'
-            ? 'bg-red-500/25 text-red-200 border border-red-400/40'
-            : 'text-white/40 hover:text-white/80 hover:bg-white/10 border border-transparent'
+            ? 'bg-red-100 text-red-600 border border-red-300'
+            : 'text-gray-400 hover:text-gray-600 hover:bg-gray-200 border border-transparent'
         }`}>
         <ThumbsDownIcon filled={rating === 'down'} className="w-3.5 h-3.5" />
         {rating === 'down' && <span>Not helpful</span>}
       </button>
-      {rating && <span className="text-white/40 text-xs ml-1">· Thanks for the feedback!</span>}
+      {rating && <span className="text-gray-400 text-xs ml-1">· Thanks for the feedback!</span>}
     </div>
   );
 }
@@ -210,7 +281,6 @@ export default function ShoppingAssistant() {
   const [history, setHistory] = useState<SavedChat[]>([]);
   const messagesEndRef = useRef<HTMLDivElement>(null);
 
-  // Stable ID and creation time for the current chat session
   const chatIdRef = useRef<string>(crypto.randomUUID());
   const chatCreatedAtRef = useRef<number>(Date.now());
 
@@ -219,61 +289,38 @@ export default function ShoppingAssistant() {
   });
 
   const isLoading = status === 'submitted' || status === 'streaming';
-
   const streamingMessageId = isLoading
     ? [...messages].reverse().find((m) => m.role === 'assistant')?.id
     : undefined;
 
-  // ── Load history from localStorage on mount ───────────────────────────────
   const historyLoadedRef = useRef(false);
-  useEffect(() => {
-    setHistory(loadHistory());
-  }, []);
+  useEffect(() => { setHistory(loadHistory()); }, []);
 
-  // ── Persist history to localStorage whenever it changes ───────────────────
-  // Skip the very first update (which is just the initial load above).
   useEffect(() => {
-    if (!historyLoadedRef.current) {
-      historyLoadedRef.current = true;
-      return;
-    }
+    if (!historyLoadedRef.current) { historyLoadedRef.current = true; return; }
     persistHistory(history);
   }, [history]);
 
-  // ── Auto-save after each completed AI response ────────────────────────────
   const prevIsLoadingRef = useRef(false);
   useEffect(() => {
     const justFinished = prevIsLoadingRef.current && !isLoading;
     prevIsLoadingRef.current = isLoading;
-
     if (!justFinished || messages.length === 0) return;
-
     const firstUser = messages.find((m) => m.role === 'user');
     const rawTitle = firstUser?.parts
       .filter((p): p is { type: 'text'; text: string } => p.type === 'text')
-      .map((p) => p.text)
-      .join('') ?? 'Untitled chat';
+      .map((p) => p.text).join('') ?? 'Untitled chat';
     const title = rawTitle.length > 55 ? rawTitle.slice(0, 52) + '…' : rawTitle;
-
-    const saved: SavedChat = {
-      id: chatIdRef.current,
-      title,
-      createdAt: chatCreatedAtRef.current,
-      updatedAt: Date.now(),
-      messages,
-      ratings,
-    };
-
-    // Pure state update — no side effects here; the persistence effect above handles localStorage.
-    setHistory((prev) => [saved, ...prev.filter((c) => c.id !== saved.id)]);
+    setHistory((prev) => [
+      { id: chatIdRef.current, title, createdAt: chatCreatedAtRef.current, updatedAt: Date.now(), messages, ratings },
+      ...prev.filter((c) => c.id !== chatIdRef.current),
+    ]);
   }, [isLoading, messages, ratings]);
 
-  // ── Auto-scroll ───────────────────────────────────────────────────────────
   useEffect(() => {
     messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
   }, [messages, isLoading]);
 
-  // ── Handlers ──────────────────────────────────────────────────────────────
   function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
     const trimmed = input.trim();
@@ -285,24 +332,17 @@ export default function ShoppingAssistant() {
   function handleNewChat() {
     chatIdRef.current = crypto.randomUUID();
     chatCreatedAtRef.current = Date.now();
-    setMessages([]);
-    setRatings({});
-    setInput('');
-    setShowHistory(false);
+    setMessages([]); setRatings({}); setInput(''); setShowHistory(false);
   }
 
   function handleLoadChat(chat: SavedChat) {
     chatIdRef.current = chat.id;
     chatCreatedAtRef.current = chat.createdAt;
-    setMessages(chat.messages);
-    setRatings(chat.ratings);
-    setInput('');
-    setShowHistory(false);
+    setMessages(chat.messages); setRatings(chat.ratings); setInput(''); setShowHistory(false);
   }
 
   function handleDeleteChat(e: React.MouseEvent, id: string) {
-    e.stopPropagation(); // don't trigger the load handler
-    // Pure state update — persistence effect handles localStorage.
+    e.stopPropagation();
     setHistory((prev) => prev.filter((c) => c.id !== id));
   }
 
@@ -310,14 +350,12 @@ export default function ShoppingAssistant() {
     const next = ratings[messageId] === rating ? undefined : rating;
     setRatings((prev) => {
       const updated = { ...prev };
-      if (next === undefined) delete updated[messageId];
-      else updated[messageId] = next;
+      if (next === undefined) delete updated[messageId]; else updated[messageId] = next;
       return updated;
     });
     if (next !== undefined) {
       await fetch('/api/rate', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ messageId, rating: next }),
       }).catch(() => {});
     }
@@ -325,246 +363,283 @@ export default function ShoppingAssistant() {
 
   // ── Render ─────────────────────────────────────────────────────────────────
   return (
-    <div className="flex flex-col h-screen bg-[#3A6CB5] relative overflow-hidden">
+    <div
+      className="flex flex-col h-screen bg-white relative overflow-hidden"
+      style={{ fontFamily: "'Proxima Nova', var(--font-geist-sans), -apple-system, sans-serif" }}
+    >
 
-      {/* ── History drawer backdrop ─────────────────────────────────────────── */}
-      {showHistory && (
-        <div
-          className="absolute inset-0 bg-black/40 z-20"
-          onClick={() => setShowHistory(false)}
-          aria-hidden="true"
-        />
-      )}
-
-      {/* ── History drawer ──────────────────────────────────────────────────── */}
-      <aside
-        className={`absolute left-0 top-0 h-full w-72 bg-[#1B3060] z-30 flex flex-col
-                    shadow-2xl transition-transform duration-300 ease-in-out
+      {/* ── History full-screen panel ───────────────────────────────────────── */}
+      <div
+        className={`absolute inset-0 z-30 flex flex-col bg-white
+                    transition-transform duration-300 ease-in-out
                     ${showHistory ? 'translate-x-0' : '-translate-x-full'}`}
-        aria-label="Chat history"
       >
-        {/* Drawer header */}
-        <div className="flex items-center justify-between px-4 py-4 border-b border-white/10">
-          <div className="flex items-center gap-2">
-            <HistoryIcon className="w-4 h-4 text-white/60" />
-            <h2 className="text-sm font-bold text-white">Chat History</h2>
-          </div>
-          <button
-            onClick={() => setShowHistory(false)}
-            aria-label="Close history"
-            className="text-white/50 hover:text-white transition-colors p-1 rounded"
-          >
-            <CloseIcon className="w-4 h-4" />
+        {/* History header */}
+        <div className="flex-none flex items-center px-4 py-4" style={{ background: '#042D4F' }}>
+          <button onClick={() => setShowHistory(false)} aria-label="Back"
+            className="flex items-center gap-1.5 text-white">
+            <BackArrowIcon className="w-5 h-5" />
+            <span className="text-sm font-bold">Chat History</span>
+          </button>
+          <div className="flex-1" />
+          <button onClick={() => setShowHistory(false)} aria-label="Close history"
+            className="text-white/60 hover:text-white transition-colors p-1">
+            <CloseIcon className="w-5 h-5" />
           </button>
         </div>
 
-        {/* New chat shortcut */}
-        <div className="px-3 pt-3 pb-1">
-          <button
-            onClick={handleNewChat}
-            className="w-full flex items-center gap-2 px-3 py-2.5 rounded-md text-sm font-semibold
-                       text-white border border-white/20 hover:bg-white/10 hover:border-white/40
-                       transition-all active:scale-[0.98]"
-          >
+        {/* New chat button */}
+        <div className="flex-none px-4 pt-4 pb-2">
+          <button onClick={handleNewChat}
+            className="w-full flex items-center justify-center gap-2 px-4 py-3 rounded-lg
+                       text-sm font-semibold hover:opacity-90 active:scale-[0.98] transition-all"
+            style={{ border: '2px solid #0573AF', color: '#0573AF' }}>
             <NewChatIcon className="w-4 h-4" />
             New Chat
           </button>
         </div>
 
         {/* Chat list */}
-        <div className="flex-1 overflow-y-auto px-3 py-2 space-y-1">
+        <div className="flex-1 overflow-y-auto">
           {history.length === 0 ? (
             <div className="flex flex-col items-center justify-center h-full gap-2 text-center py-12">
-              <HistoryIcon className="w-8 h-8 text-white/20" />
-              <p className="text-sm text-white/40">No past chats yet.</p>
-              <p className="text-xs text-white/25">Your conversations will appear here.</p>
+              <p className="text-sm text-gray-400">No past chats yet.</p>
+              <p className="text-xs text-gray-300">Your conversations will appear here.</p>
             </div>
           ) : (
             history.map((chat) => {
               const isActive = chat.id === chatIdRef.current;
               return (
-                // Outer element is a div, not a button, so the delete <button> inside is valid HTML.
                 <div
                   key={chat.id}
                   role="button"
                   tabIndex={0}
                   onClick={() => handleLoadChat(chat)}
                   onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') handleLoadChat(chat); }}
-                  className={`group relative w-full text-left px-3 py-2.5 rounded-md transition-all cursor-pointer ${
-                    isActive
-                      ? 'bg-[#3A6CB5]/50 border border-[#3A6CB5]/60'
-                      : 'hover:bg-white/10 border border-transparent hover:border-white/10'
-                  }`}
+                  className="group relative px-4 py-4 border-b border-gray-100 cursor-pointer transition-colors hover:bg-gray-50"
+                  style={isActive ? { background: 'rgba(5,115,175,0.06)' } : {}}
                 >
-                  <div className="flex items-start gap-2 pr-5">
-                    <p className={`text-xs font-medium leading-snug line-clamp-2 flex-1 ${
-                      isActive ? 'text-white' : 'text-white/80 group-hover:text-white'
-                    }`}>
-                      {chat.title}
-                    </p>
-                  </div>
-                  <p className="text-xs text-white/30 mt-0.5">
-                    {formatRelativeTime(chat.updatedAt)}
+                  <p className="text-sm font-medium leading-snug pr-8 line-clamp-2"
+                    style={{ color: isActive ? '#0573AF' : '#1B3060' }}>
+                    {chat.title}
                   </p>
-                  {/* Delete button sits outside the text flow, absolutely positioned */}
+                  <p className="text-xs text-gray-400 mt-0.5">{formatRelativeTime(chat.updatedAt)}</p>
                   <button
                     onClick={(e) => handleDeleteChat(e, chat.id)}
                     aria-label="Delete chat"
-                    className="absolute right-2 top-2.5 opacity-0 group-hover:opacity-100
-                               text-white/40 hover:text-red-300 transition-all p-0.5 rounded"
+                    className="absolute right-3 top-1/2 -translate-y-1/2 opacity-0 group-hover:opacity-100
+                               text-gray-300 hover:text-red-400 transition-all p-1 rounded"
                   >
-                    <TrashIcon className="w-3 h-3" />
+                    <TrashIcon className="w-4 h-4" />
                   </button>
                 </div>
               );
             })
           )}
         </div>
-      </aside>
+      </div>
 
       {/* ── Header ──────────────────────────────────────────────────────────── */}
-      <header className="flex-none bg-[#1B3060] px-4 py-4 flex items-center gap-3 z-10">
-        {/* History toggle */}
-        <button
-          onClick={() => setShowHistory((v) => !v)}
-          title="Chat history"
-          aria-label="Open chat history"
-          className={`p-2 rounded-md transition-all ${
-            showHistory
-              ? 'bg-white/15 text-white'
-              : 'text-white/60 hover:text-white hover:bg-white/10'
-          }`}
-        >
-          <HistoryIcon className="w-5 h-5" />
+      <header className="flex-none px-0 flex items-center gap-3 z-10"
+        style={{ background: '#042D4F', padding: '16px 16px 16px 0px' }}>
+
+        {/* Back / History */}
+        <button onClick={() => setShowHistory(true)} aria-label="Open chat history"
+          className="w-10 h-10 flex items-center justify-center text-white/70 hover:text-white transition-colors"
+          style={{ borderRadius: '10px' }}>
+          <BackArrowIcon className="w-6 h-6" />
         </button>
 
-        <div className="w-9 h-9 bg-[#3A6CB5] rounded-lg flex items-center justify-center">
-          <ShoppingBagIcon className="w-5 h-5 text-white" />
+        {/* Brand icon — rounded square, #0573AF bg */}
+        <div className="flex-none w-10 h-10 flex items-center justify-center"
+          style={{ background: '#0573AF', borderRadius: '10px' }}>
+          <PlusChatIcon className="w-5 h-5 text-white" />
         </div>
 
-        <div className="flex-1 min-w-0">
-          <h1 className="text-sm font-bold text-white leading-tight tracking-wide truncate">
-            AI Shopping Assistant
-          </h1>
-          <p className="text-xs text-white/60 leading-tight">Engraveable sheet, blanks &amp; equipment</p>
-        </div>
+        {/* Title */}
+        <h1 className="flex-1 min-w-0 text-white truncate"
+          style={{ fontWeight: 800, fontSize: '16px', lineHeight: '20px' }}>
+          PLUS Shopping Assistant
+        </h1>
 
-        <div className="flex items-center gap-3 flex-none">
-          {messages.length > 0 && (
-            <button
-              onClick={handleNewChat}
-              disabled={isLoading}
-              title="Start a new chat"
-              aria-label="Start a new chat"
-              className="flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-semibold
-                         text-white/70 border border-white/20 hover:text-white hover:border-white/50
-                         hover:bg-white/10 disabled:opacity-30 disabled:cursor-not-allowed transition-all"
-            >
-              <NewChatIcon className="w-3.5 h-3.5" />
-              New Chat
-            </button>
-          )}
+        {/* Dots */}
+        <button aria-label="Menu"
+          className="w-10 h-10 flex items-center justify-center text-white/60 hover:text-white transition-colors">
+          <DotsIcon className="w-5 h-5" />
+        </button>
 
-          <div className="flex items-center gap-1.5">
-            <div className={`w-2 h-2 rounded-full transition-colors ${
-              isLoading ? 'bg-yellow-300 animate-pulse' : error ? 'bg-red-400' : 'bg-green-400'
-            }`} />
-            <span className="text-xs text-white/60">
-              {isLoading ? 'Thinking…' : error ? 'Error' : 'Ready'}
-            </span>
-          </div>
-        </div>
+        {/* Close / New chat */}
+        <button onClick={handleNewChat} aria-label="New chat"
+          className="w-10 h-10 flex items-center justify-center text-white/60 hover:text-white transition-colors"
+          style={{ paddingRight: '16px' }}>
+          <CloseIcon className="w-6 h-6" />
+        </button>
       </header>
 
       {/* ── Messages ────────────────────────────────────────────────────────── */}
-      <main className="flex-1 overflow-y-auto px-4 py-6 space-y-4">
+      <main className="flex-1 overflow-y-auto px-3 py-4 space-y-3" style={{ background: '#F8F8F8' }}>
 
-        {/* Empty state */}
+        {/* Empty / welcome state */}
         {messages.length === 0 && (
-          <div className="flex flex-col items-center justify-center h-full gap-5 text-center pb-20">
-            <div className="w-20 h-20 bg-white/20 rounded-full flex items-center justify-center">
-              <ShoppingBagIcon className="w-10 h-10 text-white" />
+          <div className="flex flex-col items-center justify-center h-full gap-0 text-center px-6">
+
+            {/* Heading */}
+            <div style={{ padding: '20px 0', marginBottom: '0' }}>
+              <h2 style={{
+                fontWeight: 900,
+                fontSize: '36px',
+                lineHeight: '36px',
+                textTransform: 'uppercase',
+                color: '#353535',
+                textAlign: 'center',
+              }}>
+                What Can I Help With Today?
+              </h2>
             </div>
-            <div>
-              <p className="text-2xl font-bold text-white">What Are You Looking For?</p>
-              <p className="text-sm text-white/75 mt-2 max-w-sm leading-relaxed">
-                We carry engraveable &amp; laserable plastic sheet, personalization blanks, and equipment for sign makers and personalization professionals.
-              </p>
-            </div>
-            <div className="flex flex-col gap-3 w-full max-w-xs mt-1">
+
+            {/* Suggestion buttons — full width so longest label fits on one line */}
+            <div className="flex flex-col w-full" style={{ maxWidth: '100%', gap: '0' }}>
               {([
                 {
                   label: 'Best-Selling Personalization Blanks',
-                  query: "What are your best-selling engraveable blanks for the personalization market — things like awards, gifts, and keepsakes?",
+                  query: 'What are your best-selling engraveable blanks for the personalization market — things like awards, gifts, and keepsakes?',
+                  filled: true,
                 },
                 {
                   label: 'Plastic Sheet for ADA Signs',
                   query: 'What plastic sheet do you recommend for indoor ADA-compliant signs?',
+                  filled: false,
                 },
                 {
                   label: 'Blanks for Laser vs. Rotary',
                   query: "What personalization blanks work best for laser engraving versus rotary engraving? What's the difference in what I should buy?",
+                  filled: false,
                 },
-              ] as const).map(({ label, query }, i) => (
+              ] as const).map(({ label, query, filled }, i) => (
                 <button
                   key={label}
                   onClick={() => sendMessage({ text: query })}
-                  className={`w-full py-3 px-5 rounded-md text-sm font-bold tracking-wide transition-all active:scale-[0.98] ${
-                    i === 0
-                      ? 'bg-[#1B3060] text-white hover:bg-[#162550]'
-                      : 'bg-transparent text-white border-2 border-white/70 hover:border-white hover:bg-white/10'
-                  }`}
+                  className="w-full transition-all active:scale-[0.98] hover:opacity-90"
+                  style={{
+                    height: '60px',
+                    background: filled ? '#0573AF' : 'transparent',
+                    border: filled ? 'none' : '2px solid #0573AF',
+                    color: filled ? '#FFFFFF' : '#0573AF',
+                    fontWeight: 700,
+                    fontSize: '14px',
+                    lineHeight: '24px',
+                    textAlign: 'center',
+                    padding: '0 24px',
+                    marginTop: i === 0 ? '0' : '16px',
+                    cursor: 'pointer',
+                  }}
                 >
                   {label}
                 </button>
               ))}
             </div>
+
           </div>
         )}
 
         {/* Message list */}
-        {messages.map((message) => (
-          <div key={message.id}
-            className={`flex gap-2.5 ${message.role === 'user' ? 'justify-end' : 'justify-start'}`}>
+        {messages.map((message) => {
+          const textContent = message.parts
+            .filter((p): p is { type: 'text'; text: string } => p.type === 'text')
+            .map((p) => p.text).join('');
 
-            {message.role === 'assistant' && (
-              <div className="flex-none w-7 h-7 bg-[#1B3060] rounded-full flex items-center justify-center mt-1">
-                <ShoppingBagIcon className="w-3.5 h-3.5 text-white" />
+          if (message.role === 'user') {
+            return (
+              <div key={message.id} className="flex justify-end">
+                <div
+                  className="max-w-[78%] text-sm"
+                  style={{
+                    background: '#FFFFFF',
+                    color: '#353535',
+                    borderRadius: '16px 6px 16px 16px',
+                    padding: '12px',
+                    fontSize: '14px',
+                    lineHeight: '20px',
+                    letterSpacing: '-0.15px',
+                    boxShadow: '0px 1px 3px rgba(0,0,0,0.1), 0px 1px 2px -1px rgba(0,0,0,0.1)',
+                  }}
+                >
+                  <p className="whitespace-pre-wrap">{textContent}</p>
+                </div>
               </div>
-            )}
+            );
+          }
 
-            <div className={message.role === 'assistant' ? 'flex flex-col max-w-[78%]' : 'max-w-[78%]'}>
-              <div className={`rounded-2xl px-4 py-2.5 text-sm leading-relaxed ${
-                message.role === 'user'
-                  ? 'bg-[#1B3060] text-white rounded-br-sm shadow'
-                  : 'bg-white text-[#1B3060] rounded-bl-sm shadow'
-              }`}>
-                {message.parts.map((part, i) =>
-                  part.type === 'text' ? (
-                    message.role === 'user'
-                      ? <p key={i} className="whitespace-pre-wrap">{part.text}</p>
-                      : <AssistantMarkdown key={i} text={part.text} />
-                  ) : null
+          // Assistant message
+          const segments = parseMessageSegments(textContent);
+
+          return (
+            <div key={message.id} className="flex gap-2.5 items-start">
+              {/* Avatar — rounded square */}
+              <div className="flex-none flex items-center justify-center mt-1"
+                style={{ width: '28px', height: '28px', background: '#0573AF', borderRadius: '8px' }}>
+                <PlusChatIcon className="w-3.5 h-3.5 text-white" />
+              </div>
+
+              <div className="flex-1 min-w-0 flex flex-col gap-3">
+                {segments.map((seg, idx) =>
+                  seg.type === 'text' ? (
+                    <div key={idx} className="self-start"
+                      style={{
+                        maxWidth: '85%',
+                        background: '#0573AF',
+                        color: '#FFFFFF',
+                        borderRadius: '6px 16px 16px 16px',
+                        padding: '10px 16px',
+                        fontSize: '14px',
+                        lineHeight: '20px',
+                        letterSpacing: '-0.15px',
+                      }}>
+                      <BubbleMarkdown text={seg.content} />
+                    </div>
+                  ) : (
+                    <div key={idx} className="w-full"
+                      style={{
+                        background: '#FFFFFF',
+                        borderRadius: '14px',
+                        padding: '12px',
+                        boxShadow: '0px 1px 3px rgba(0,0,0,0.1), 0px 1px 2px -1px rgba(0,0,0,0.1)',
+                      }}>
+                      <CardTableMarkdown text={seg.content} />
+                      {seg.trailing && (
+                        <p style={{
+                          marginTop: '12px',
+                          fontSize: '12px',
+                          lineHeight: '16px',
+                          color: 'rgba(53,53,53,0.7)',
+                          letterSpacing: '-0.15px',
+                        }}>
+                          {seg.trailing}
+                        </p>
+                      )}
+                    </div>
+                  )
+                )}
+
+                {message.id !== streamingMessageId && (
+                  <ThumbsRating messageId={message.id} rating={ratings[message.id]} onRate={handleRate} />
                 )}
               </div>
-
-              {message.role === 'assistant' && message.id !== streamingMessageId && (
-                <ThumbsRating messageId={message.id} rating={ratings[message.id]} onRate={handleRate} />
-              )}
             </div>
-          </div>
-        ))}
+          );
+        })}
 
         {/* Typing indicator */}
         {isLoading && (
-          <div className="flex gap-2.5 justify-start">
-            <div className="flex-none w-7 h-7 bg-[#1B3060] rounded-full flex items-center justify-center mt-1">
-              <ShoppingBagIcon className="w-3.5 h-3.5 text-white" />
+          <div className="flex gap-2.5 items-start">
+            <div className="flex-none flex items-center justify-center mt-1"
+              style={{ width: '28px', height: '28px', background: '#0573AF', borderRadius: '8px' }}>
+              <PlusChatIcon className="w-3.5 h-3.5 text-white" />
             </div>
-            <div className="bg-white rounded-2xl rounded-bl-sm px-4 py-3 shadow">
+            <div style={{ background: '#0573AF', borderRadius: '6px 16px 16px 16px', padding: '12px 16px' }}>
               <div className="flex items-center gap-1">
                 {[0, 150, 300].map((delay) => (
-                  <div key={delay} className="w-1.5 h-1.5 bg-[#3A6CB5] rounded-full animate-bounce"
+                  <div key={delay} className="w-1.5 h-1.5 bg-white/70 rounded-full animate-bounce"
                     style={{ animationDelay: `${delay}ms` }} />
                 ))}
               </div>
@@ -574,7 +649,7 @@ export default function ShoppingAssistant() {
 
         {error && (
           <div className="flex justify-center">
-            <div className="bg-white/10 text-white text-xs px-4 py-2 rounded-lg border border-white/20">
+            <div className="bg-red-50 text-red-600 text-xs px-4 py-2 rounded-lg border border-red-200">
               ⚠ Something went wrong — please try again.
             </div>
           </div>
@@ -583,30 +658,55 @@ export default function ShoppingAssistant() {
         <div ref={messagesEndRef} />
       </main>
 
+      {/* ── AI disclaimer — persistent above input bar ───────────────────── */}
+      <div className="flex-none flex items-center justify-center px-5 py-2.5" style={{ background: '#F8F8F8' }}>
+        <p style={{
+          fontWeight: 400,
+          fontSize: '14px',
+          lineHeight: '17px',
+          textAlign: 'center',
+          color: '#353535',
+        }}>
+          My answers are powered by AI, so I may not always get things right.
+        </p>
+      </div>
+
       {/* ── Input bar ───────────────────────────────────────────────────────── */}
-      <footer className="flex-none bg-[#1B3060] px-4 py-3 z-10">
-        <form onSubmit={handleSubmit} className="flex gap-2 max-w-3xl mx-auto">
-          <input
-            type="text"
-            value={input}
-            onChange={(e) => setInput(e.target.value)}
-            placeholder="Ask about engraving supplies, sign materials, equipment…"
-            disabled={isLoading}
-            className="flex-1 rounded-lg border border-white/20 bg-white/10 px-4 py-2.5 text-sm
-                       text-white placeholder:text-white/40
-                       focus:outline-none focus:ring-2 focus:ring-white/40 focus:bg-white/15
-                       disabled:opacity-50 transition-all"
-          />
-          <button
-            type="submit"
-            disabled={isLoading || !input.trim()}
-            className="bg-[#3A6CB5] text-white rounded-lg px-5 py-2.5 text-sm font-bold
-                       hover:bg-[#4578C8] active:scale-95 disabled:opacity-40 disabled:cursor-not-allowed
-                       transition-all flex items-center gap-1.5"
-          >
-            <SendIcon className="w-4 h-4" />
-            Send
-          </button>
+      <footer className="flex-none z-10" style={{ background: '#042D4F', padding: '16px' }}>
+        <form onSubmit={handleSubmit}>
+          {/* Input container: #F2F2F2 bg, rounded-[10px], send button inside */}
+          <div className="flex items-center gap-4 px-3"
+            style={{ background: '#F2F2F2', borderRadius: '10px', height: '48px' }}>
+            <input
+              type="text"
+              value={input}
+              onChange={(e) => setInput(e.target.value)}
+              placeholder="Ask me anything"
+              disabled={isLoading}
+              className="flex-1 bg-transparent focus:outline-none disabled:opacity-50"
+              style={{
+                fontSize: '14px',
+                lineHeight: '17px',
+                color: '#353535',
+                letterSpacing: '-0.15px',
+              }}
+            />
+            <button
+              type="submit"
+              disabled={isLoading || !input.trim()}
+              aria-label="Send message"
+              className="flex-none flex items-center justify-center disabled:opacity-40 transition-all active:scale-95"
+              style={{
+                width: '20px',
+                height: '20px',
+                background: '#0573AF',
+                borderRadius: '50%',
+                minWidth: '20px',
+              }}
+            >
+              <SendIcon className="w-2.5 h-2.5 text-white" />
+            </button>
+          </div>
         </form>
       </footer>
     </div>
